@@ -8,7 +8,7 @@ Used by [TFM.WebSessionID](https://github.com/twofatmonkeys/WebSessionID), [TFM.
 
 | Package | What it does |
 |---|---|
-| [TFM.PublicSuffix](https://github.com/twofatmonkeys/PublicSuffix) **(this package)** | Registrable domain and public suffix lookup, for scoping a cookie to the widest domain that will accept it |
+| [TFM.PublicSuffix](https://github.com/twofatmonkeys/TFM.PublicSuffix) **(this package)** | Registrable domain and public suffix lookup, for scoping a cookie to the widest domain that will accept it |
 | [TFM.Tracking.Core](https://github.com/twofatmonkeys/TrackingCore) | The shared contract, the browser collector and the outbound queue |
 | [TFM.GoogleTracking](https://github.com/twofatmonkeys/GoogleTracking) | GA4 events via the Measurement Protocol, and Google Ads conversions via the Data Manager API |
 | [TFM.MatomoTracking](https://github.com/twofatmonkeys/MatomoTracking) | Matomo HTTP Tracking API - page views, events, ecommerce, goals, content impressions and site search |

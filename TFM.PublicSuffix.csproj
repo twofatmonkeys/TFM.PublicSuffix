@@ -11,15 +11,15 @@
 	  <ImplicitUsings>enable</ImplicitUsings>
 	  <Nullable>enable</Nullable>
 	  <RootNamespace>TFM.PublicSuffix</RootNamespace>
-	  <AssemblyVersion>1.26.232.1</AssemblyVersion>
-	  <FileVersion>1.26.232.1</FileVersion>
+	  <AssemblyVersion>1.26.232.2</AssemblyVersion>
+	  <FileVersion>1.26.232.2</FileVersion>
 	  <VersionPrefix>$(AssemblyVersion)</VersionPrefix>
 	  <PackageReadmeFile>README.md</PackageReadmeFile>
 	  <PackageLicenseFile>LICENSE.txt</PackageLicenseFile>
 	  <PackageIcon>icon.png</PackageIcon>
 	  <PackageOutputPath>nuget\</PackageOutputPath>
-	  <PackageProjectUrl>https://github.com/twofatmonkeys/PublicSuffix</PackageProjectUrl>
-	  <RepositoryUrl>https://github.com/twofatmonkeys/PublicSuffix</RepositoryUrl>
+	  <PackageProjectUrl>https://github.com/twofatmonkeys/TFM.PublicSuffix</PackageProjectUrl>
+	  <RepositoryUrl>https://github.com/twofatmonkeys/TFM.PublicSuffix</RepositoryUrl>
 	  <RepositoryType>git</RepositoryType>
 	  <IncludeSymbols>true</IncludeSymbols>
 	  <SymbolPackageFormat>snupkg</SymbolPackageFormat>
