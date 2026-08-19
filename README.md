@@ -2,17 +2,17 @@
 
 Public Suffix List parsing for ASP.NET Core. Turns a request host into the registrable domain a cookie can be scoped to - `www.example.com` becomes `example.com`, `shop.example.co.uk` becomes `example.co.uk` - from a copy of the list embedded in the assembly, with an optional background refresh.
 
-Used by [TFM.WebSessionID](https://github.com/twofatmonkeys/WebSessionID), [TFM.GoogleTracking](https://github.com/twofatmonkeys/GoogleTracking) and [TFM.MetaTracking](https://github.com/twofatmonkeys/MetaTracking).
+Used by [TFM.WebSessionID](https://github.com/twofatmonkeys/TFM.WebSessionID), [TFM.GoogleTracking](https://github.com/twofatmonkeys/TFM.GoogleTracking) and [TFM.MetaTracking](https://github.com/twofatmonkeys/TFM.MetaTracking).
 
 ## The TFM Tracking packages
 
 | Package | What it does |
 |---|---|
 | [TFM.PublicSuffix](https://github.com/twofatmonkeys/TFM.PublicSuffix) **(this package)** | Registrable domain and public suffix lookup, for scoping a cookie to the widest domain that will accept it |
-| [TFM.Tracking.Core](https://github.com/twofatmonkeys/TrackingCore) | The shared contract, the browser collector and the outbound queue |
-| [TFM.GoogleTracking](https://github.com/twofatmonkeys/GoogleTracking) | GA4 events via the Measurement Protocol, and Google Ads conversions via the Data Manager API |
-| [TFM.MatomoTracking](https://github.com/twofatmonkeys/MatomoTracking) | Matomo HTTP Tracking API - page views, events, ecommerce, goals, content impressions and site search |
-| [TFM.MetaTracking](https://github.com/twofatmonkeys/MetaTracking) | Meta Conversions API events, with first-party cookie management and Meta Pixel injection |
+| [TFM.Tracking.Core](https://github.com/twofatmonkeys/TFM.Tracking.Core) | The shared contract, the browser collector and the outbound queue |
+| [TFM.GoogleTracking](https://github.com/twofatmonkeys/TFM.GoogleTracking) | GA4 events via the Measurement Protocol, and Google Ads conversions via the Data Manager API |
+| [TFM.MatomoTracking](https://github.com/twofatmonkeys/TFM.MatomoTracking) | Matomo HTTP Tracking API - page views, events, ecommerce, goals, content impressions and site search |
+| [TFM.MetaTracking](https://github.com/twofatmonkeys/TFM.MetaTracking) | Meta Conversions API events, with first-party cookie management and Meta Pixel injection |
 
 ## Installation
 
