@@ -8,9 +8,11 @@ jobs:
   create_nuget_package:
     name: Build & Create NuGet Package
     runs-on: ubuntu-latest
+    environment: release
     permissions:
       contents: write
       packages: write
+      id-token: write # NuGet/login exchanges this for a short-lived nuget.org key
     if: github.ref == 'refs/heads/master' # only run job if on the master branch
     env:
       NUGET_URL: https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json
@@ -73,6 +75,25 @@ jobs:
         dotnet nuget push ${{ env.PROJECT_NAME }}.${{ steps.get-version.outputs.version }}.nupkg
         -s ${{ env.NUGET_URL }}
         --api-key ${{ secrets.GITHUB_TOKEN }}
+        --skip-duplicate
+
+    # Trusted publishing rather than a stored API key: nuget.org verifies the workflow's OIDC identity
+    # against a policy naming this repository and returns a key valid for the next few minutes, so
+    # there is no long-lived nuget.org credential to leak or rotate.
+    - name: NuGet login (OIDC to temporary API key)
+      id: login
+      uses: NuGet/login@v1
+      with:
+        user: ${{ secrets.NUGET_USER }}
+
+    # --skip-duplicate here too, unlike TFM.ApplePay: the steps above are not gated on the release
+    # check, so a push to master that did not bump the version reaches this step and would otherwise
+    # fail the run on nuget.org's 409.
+    - name: Publish NuGet Package to nuget.org
+      run: >
+        dotnet nuget push ${{ env.PROJECT_NAME }}.${{ steps.get-version.outputs.version }}.nupkg
+        -s https://api.nuget.org/v3/index.json
+        --api-key ${{ steps.login.outputs.NUGET_API_KEY }}
         --skip-duplicate
 
     # Branch is release/v<version>, not v<version>: the GitHub release below creates a tag named
