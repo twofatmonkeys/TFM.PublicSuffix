@@ -1,0 +1,77 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+	  <TargetFramework>net8.0</TargetFramework>
+	  <PackageId>TFM.PublicSuffix</PackageId>
+	  <Title>TFM.PublicSuffix</Title>
+	  <Authors>Two Fat Monkeys</Authors>
+	  <Company>Two Fat Monkeys</Company>
+	  <Description>Public Suffix List parsing for ASP.NET Core: turns a request host into the registrable domain a cookie can be scoped to, from an embedded copy of the list, with an optional background refresh.</Description>
+	  <PackageTags>publicsuffix;psl;domain;cookie;aspnetcore;dotnet</PackageTags>
+	  <ImplicitUsings>enable</ImplicitUsings>
+	  <Nullable>enable</Nullable>
+	  <RootNamespace>TFM.PublicSuffix</RootNamespace>
+	  <AssemblyVersion>1.26.232.1</AssemblyVersion>
+	  <FileVersion>1.26.232.1</FileVersion>
+	  <VersionPrefix>$(AssemblyVersion)</VersionPrefix>
+	  <PackageReadmeFile>README.md</PackageReadmeFile>
+	  <PackageLicenseFile>LICENSE.txt</PackageLicenseFile>
+	  <PackageIcon>icon.png</PackageIcon>
+	  <PackageOutputPath>nuget\</PackageOutputPath>
+	  <PackageProjectUrl>https://github.com/twofatmonkeys/PublicSuffix</PackageProjectUrl>
+	  <RepositoryUrl>https://github.com/twofatmonkeys/PublicSuffix</RepositoryUrl>
+	  <RepositoryType>git</RepositoryType>
+	  <IncludeSymbols>true</IncludeSymbols>
+	  <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+  </PropertyGroup>
+
+  <ItemGroup>
+	<FrameworkReference Include="Microsoft.AspNetCore.App" />
+	<InternalsVisibleTo Include="TFM.PublicSuffix.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+	<!-- The baseline, committed rather than fetched during the build: a build-time download makes two
+	     builds of the same commit capable of behaving differently, breaks an offline build, and makes
+	     publicsuffix.org a dependency of CI. The live list is refreshed at runtime instead. -->
+	<None Remove="Data\**" />
+	<EmbeddedResource Include="Data\public_suffix_list.dat"
+	                  LogicalName="TFM.PublicSuffix.public_suffix_list.dat" />
+  </ItemGroup>
+
+  <ItemGroup>
+	<None Include="images\icon.png" Pack="true" PackagePath="\" />
+	<None Include="LICENSE.txt">
+		<Pack>True</Pack>
+		<PackagePath>\</PackagePath>
+	</None>
+	<None Update="README.md">
+		<Pack>True</Pack>
+		<PackagePath>\</PackagePath>
+	</None>
+  </ItemGroup>
+
+  <ItemGroup>
+	<Compile Remove="Tests\**" />
+	<None Remove="Tests\**" />
+  </ItemGroup>
+
+  <!-- Refreshes the committed baseline. Opt in, so an ordinary build never touches the network:
+       dotnet build /p:RefreshPublicSuffixList=true -->
+  <Target Name="RefreshPublicSuffixList" BeforeTargets="BeforeBuild"
+          Condition="'$(RefreshPublicSuffixList)' == 'true'">
+	<DownloadFile SourceUrl="https://publicsuffix.org/list/public_suffix_list.dat"
+	              DestinationFolder="$(MSBuildProjectDirectory)\Data"
+	              DestinationFileName="public_suffix_list.dat"
+	              SkipUnchangedFiles="false"
+	              Retries="3" RetryDelayMilliseconds="2000" />
+	<Message Importance="high" Text="Baseline list refreshed. Review the diff and commit it." />
+  </Target>
+
+  <!-- A missing baseline would otherwise surface as every host resolving to itself at runtime. -->
+  <Target Name="EnsurePublicSuffixList" BeforeTargets="BeforeBuild">
+	<Error Condition="!Exists('$(MSBuildProjectDirectory)\Data\public_suffix_list.dat')"
+	       Text="Data\public_suffix_list.dat is missing. Restore it from git, or run dotnet build /p:RefreshPublicSuffixList=true to fetch a fresh copy." />
+  </Target>
+
+</Project>
