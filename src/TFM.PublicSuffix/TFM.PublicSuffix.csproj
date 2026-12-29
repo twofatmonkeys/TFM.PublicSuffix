@@ -1,0 +1,54 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Everything shared lives in ..\Directory.Build.props and ..\..\Directory.Build.props. A package
+    csproj should only carry what is genuinely specific to this package: its identity, its
+    description, its tags and its dependencies. Here that also includes the embedded list and the
+    two targets that look after it, because they are this package's own build behaviour.
+  -->
+
+  <PropertyGroup>
+    <PackageId>TFM.PublicSuffix</PackageId>
+    <Title>TFM.PublicSuffix</Title>
+    <RootNamespace>TFM.PublicSuffix</RootNamespace>
+    <Description>Public Suffix List parsing for ASP.NET Core: turns a request host into the registrable domain a cookie can be scoped to, from an embedded copy of the list, with an optional background refresh.</Description>
+    <PackageTags>publicsuffix;psl;domain;cookie;aspnetcore;dotnet</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The refresh service and the parser are internal, so the tests need this to reach them. -->
+    <InternalsVisibleTo Include="TFM.PublicSuffix.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The baseline, committed rather than fetched during the build: a build-time download makes two
+         builds of the same commit capable of behaving differently, breaks an offline build, and makes
+         publicsuffix.org a dependency of CI. The live list is refreshed at runtime instead. -->
+    <None Remove="Data\**" />
+    <EmbeddedResource Include="Data\public_suffix_list.dat"
+                      LogicalName="TFM.PublicSuffix.public_suffix_list.dat" />
+  </ItemGroup>
+
+  <!-- Refreshes the committed baseline. Opt in, so an ordinary build never touches the network:
+       dotnet build /p:RefreshPublicSuffixList=true -->
+  <Target Name="RefreshPublicSuffixList" BeforeTargets="BeforeBuild"
+          Condition="'$(RefreshPublicSuffixList)' == 'true'">
+    <DownloadFile SourceUrl="https://publicsuffix.org/list/public_suffix_list.dat"
+                  DestinationFolder="$(MSBuildProjectDirectory)\Data"
+                  DestinationFileName="public_suffix_list.dat"
+                  SkipUnchangedFiles="false"
+                  Retries="3" RetryDelayMilliseconds="2000" />
+    <Message Importance="high" Text="Baseline list refreshed. Review the diff and commit it." />
+  </Target>
+
+  <!-- A missing baseline would otherwise surface as every host resolving to itself at runtime. -->
+  <Target Name="EnsurePublicSuffixList" BeforeTargets="BeforeBuild">
+    <Error Condition="!Exists('$(MSBuildProjectDirectory)\Data\public_suffix_list.dat')"
+           Text="Data\public_suffix_list.dat is missing. Restore it from git, or run dotnet build /p:RefreshPublicSuffixList=true to fetch a fresh copy." />
+  </Target>
+
+</Project>

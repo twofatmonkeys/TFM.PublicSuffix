@@ -20,9 +20,12 @@ Used by [TFM.WebSessionID](https://github.com/twofatmonkeys/TFM.WebSessionID), [
 dotnet add package TFM.PublicSuffix
 ```
 
+Published to [nuget.org](https://www.nuget.org/packages/TFM.PublicSuffix) and to the private Forgejo
+package registry at `git.twofatmonkeys.com` under `twofatmonkeys`.
+
 ## Requirements
 
-- .NET 8.0
+- .NET 8.0 or .NET 10.0
 - ASP.NET Core - the package takes a `FrameworkReference` on `Microsoft.AspNetCore.App` and no `PackageReference` at all
 
 ## Quick Start
@@ -110,10 +113,10 @@ Both halves of the list are loaded, ICANN and private. Dropping the private half
 The committed list is refreshed deliberately, not during an ordinary build:
 
 ```
-dotnet build /p:RefreshPublicSuffixList=true
+dotnet build src/TFM.PublicSuffix /p:RefreshPublicSuffixList=true
 ```
 
-This overwrites `Data/public_suffix_list.dat`. Review the diff and commit it. An ordinary build never touches the network, so two builds of the same commit always behave the same way and an offline build works.
+This overwrites `src/TFM.PublicSuffix/Data/public_suffix_list.dat`. Review the diff and commit it. An ordinary build never touches the network, so two builds of the same commit always behave the same way and an offline build works.
 
 ## Verifying
 
@@ -129,4 +132,4 @@ This overwrites `Data/public_suffix_list.dat`. Review the diff and commit it. An
 
 ## License
 
-See [LICENSE.txt](LICENSE.txt). The Public Suffix List itself is distributed under the Mozilla Public License 2.0; the copy in `Data/` retains its original header.
+See [LICENSE.txt](LICENSE.txt). The Public Suffix List itself is distributed under the Mozilla Public License 2.0; the copy in `src/TFM.PublicSuffix/Data/` retains its original header.

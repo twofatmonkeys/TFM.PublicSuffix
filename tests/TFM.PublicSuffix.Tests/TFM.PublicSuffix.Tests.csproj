@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The test harness packages and the IsPackable/IsTestProject settings come from
+       ..\Directory.Build.props, so this csproj carries only its ProjectReference and the reference
+       vectors. -->
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\TFM.PublicSuffix\TFM.PublicSuffix.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The reference vectors published alongside the list itself. Embedded so the theory that drives
+         them cannot silently find no cases and report a pass. -->
+    <None Remove="tests.txt" />
+    <EmbeddedResource Include="tests.txt" LogicalName="TFM.PublicSuffix.Tests.tests.txt" />
+  </ItemGroup>
+
+</Project>

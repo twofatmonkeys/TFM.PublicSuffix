@@ -27,6 +27,7 @@ namespace TFM.PublicSuffix
         /// <summary>
         /// Splits a host into the labels to return and the labels to match on.
         /// </summary>
+        /// <param name="host">The host to split, as it arrived: any case, unicode or <c>xn--</c>.</param>
         /// <param name="original">
         /// The host's own labels, lower cased but otherwise untouched. Results are sliced from these so that
         /// a unicode host yields a unicode answer and an <c>xn--</c> host yields an <c>xn--</c> one, which is

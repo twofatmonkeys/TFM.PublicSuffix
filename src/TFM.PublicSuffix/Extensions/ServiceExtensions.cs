@@ -19,6 +19,7 @@ namespace Microsoft.Extensions.DependencyInjection
         /// Idempotent, because every TFM tracking package calls it and a host may call it as well.
         /// </para>
         /// </remarks>
+        /// <param name="services">The service collection to add the refresh to.</param>
         /// <param name="configure">
         /// Applied additively, so a host and a provider package can each set what they care about without
         /// either overwriting the other.
