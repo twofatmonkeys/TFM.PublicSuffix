@@ -74,7 +74,12 @@ namespace TFM.PublicSuffix.Tests
 
         internal IReadOnlyList<LogEntry> Entries => _entries;
 
-        internal IEnumerable<LogEntry> At(LogLevel level) => _entries.Where(x => x.Level == level);
+        /// <summary>A copy, because the background service may still be logging.</summary>
+        internal IEnumerable<LogEntry> At(LogLevel level)
+        {
+            lock (_entries)
+                return _entries.Where(x => x.Level == level).ToList();
+        }
 
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 

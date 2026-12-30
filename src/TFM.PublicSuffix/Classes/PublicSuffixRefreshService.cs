@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -25,6 +26,10 @@ namespace TFM.PublicSuffix
     /// usable list: a captive portal, a proxy error page and a truncated transfer all arrive that way, and
     /// swapping one in would quietly reduce every host to itself.
     /// </para>
+    /// <para>
+    /// Nothing may escape <see cref="ExecuteAsync"/>. By default .NET stops the whole application when a
+    /// background service throws, and no fault in an optional refresh is worth that.
+    /// </para>
     /// </remarks>
     internal sealed class PublicSuffixRefreshService(
         IHttpClientFactory httpClientFactory,
@@ -36,7 +41,10 @@ namespace TFM.PublicSuffix
         /// <summary>The list is around 330 KB. The cap is for a response that is not the list at all.</summary>
         private const int MaxResponseBytes = 8 * 1024 * 1024;
 
-        private string? _etag;
+        /// <summary>The longest wait <see cref="Task.Delay(TimeSpan)"/> accepts: about 49 days.</summary>
+        private static readonly TimeSpan _maxDelay = TimeSpan.FromMilliseconds(uint.MaxValue - 1);
+
+        private EntityTagHeaderValue? _etag;
 
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
@@ -45,23 +53,42 @@ namespace TFM.PublicSuffix
             //this service exists to avoid.
             await Task.Yield();
 
-            var settings = options.Value;
-            if (!settings.RefreshFromNetwork)
-            {
-                logger.LogInformation(
-                    "Public suffix list refresh is disabled; serving the embedded list of {RuleCount} rules.",
-                    PublicSuffixList.Baseline.Count);
-                return;
-            }
-
             try
             {
+                //Parsing the embedded list here saves the first request from paying for it.
+                var baselineCount = PublicSuffixList.Baseline.Count;
+
+                var settings = options.Value;
+                if (!settings.RefreshFromNetwork)
+                {
+                    logger.LogInformation(
+                        "Public suffix list refresh is disabled; serving the embedded list of {RuleCount} rules.",
+                        baselineCount);
+                    return;
+                }
+
+                if (settings.Problem() is { } problem)
+                {
+                    logger.LogError(
+                        "Public suffix list refresh is disabled because {Problem}. Serving the embedded list " +
+                        "of {RuleCount} rules.",
+                        problem, baselineCount);
+                    return;
+                }
+
                 while (!stoppingToken.IsCancellationRequested)
                     await RunCycleAsync(settings, stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
                 logger.LogDebug("Public suffix list refresh stopped at shutdown.");
+            }
+            catch (Exception ex)
+            {
+                //Options that will not bind land here, as they are first read above.
+                logger.LogError(ex,
+                    "Public suffix list refresh has stopped after an unexpected error. Lookups are not " +
+                    "affected, but the list will not be updated until the application restarts.");
             }
         }
 
@@ -87,10 +114,10 @@ namespace TFM.PublicSuffix
                 }
 
                 //Sleeping past the end of the window would only delay the message saying we gave up.
-                if (cycle.Elapsed + delay >= settings.MaxRetryWindow)
+                if (delay >= settings.MaxRetryWindow - cycle.Elapsed)
                     break;
 
-                await Task.Delay(delay, stoppingToken);
+                await WaitAsync(delay, stoppingToken);
                 delay = NextRetryInterval(delay, settings);
             }
 
@@ -105,7 +132,7 @@ namespace TFM.PublicSuffix
 
             var remaining = settings.RefreshInterval - cycle.Elapsed;
             if (remaining > TimeSpan.Zero)
-                await Task.Delay(Jitter(remaining), stoppingToken);
+                await WaitAsync(Jitter(remaining), stoppingToken);
         }
 
         /// <summary>
@@ -126,7 +153,7 @@ namespace TFM.PublicSuffix
 
                 using var request = new HttpRequestMessage(HttpMethod.Get, settings.SourceUrl);
                 if (_etag != null)
-                    request.Headers.TryAddWithoutValidation("If-None-Match", _etag);
+                    request.Headers.IfNoneMatch.Add(_etag); //whole, so a weak tag keeps its W/ prefix
 
                 using var response = await client.SendAsync(request, cancellationToken);
 
@@ -162,7 +189,7 @@ namespace TFM.PublicSuffix
 
                 var previous = PublicSuffixList.ListInfo;
                 PublicSuffixList.Replace(candidate);
-                _etag = response.Headers.ETag?.Tag;
+                _etag = response.Headers.ETag;
 
                 logger.LogInformation(
                     "Public suffix list refreshed in {ElapsedMs}ms: {RuleCount} rules, previously " +
@@ -196,10 +223,10 @@ namespace TFM.PublicSuffix
                     attempt, nextRetry);
                 return false;
             }
-            catch (Exception ex) when (ex is FormatException or ArgumentException or DecoderFallbackException)
+            catch (Exception ex)
             {
                 logger.LogWarning(ex,
-                    "The downloaded public suffix list could not be parsed on attempt {Attempt}; " +
+                    "Refreshing the public suffix list failed unexpectedly on attempt {Attempt}; " +
                     "retrying in {NextRetryInterval}. The existing list still stands.",
                     attempt, nextRetry);
                 return false;
@@ -219,6 +246,9 @@ namespace TFM.PublicSuffix
             if (!candidate.SawIcannSection)
                 return "it carries no ICANN section marker";
 
+            if (candidate.UnclosedSection is { } section)
+                return $"it stops before the end of its {section} section";
+
             if (candidate.Count < options.MinimumRuleCount)
                 return $"it holds fewer than the {options.MinimumRuleCount} rules any real list has";
 
@@ -230,7 +260,15 @@ namespace TFM.PublicSuffix
 
         /// <summary>Doubles the wait, stopping at the ceiling: 1, 2, 4, 8, 16, 32, 60, 60 minutes.</summary>
         internal static TimeSpan NextRetryInterval(TimeSpan current, PublicSuffixOptions options) =>
-            Min(current + current, options.MaxRetryInterval);
+            current >= options.MaxRetryInterval - current ? options.MaxRetryInterval : current + current;
+
+        /// <summary>Waits any length of time, in steps that <see cref="Task.Delay(TimeSpan)"/> accepts.</summary>
+        private static async Task WaitAsync(TimeSpan delay, CancellationToken cancellationToken)
+        {
+            for (; delay > _maxDelay; delay -= _maxDelay)
+                await Task.Delay(_maxDelay, cancellationToken);
+            await Task.Delay(delay, cancellationToken);
+        }
 
         /// <summary>
         /// Trims up to 5% off the wait between cycles.

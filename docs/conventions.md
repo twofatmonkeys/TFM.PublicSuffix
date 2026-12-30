@@ -80,7 +80,8 @@ If you find yourself copying a property between two csproj files, it belongs one
 
 ## Multi-targeting
 
-`net8.0;net10.0`. Package references are pinned per target framework:
+`net8.0;net10.0` is the TFM default. This repo targets `net8.0;net9.0;net10.0;net11.0`, the same as
+`TFM.Barcodes` and `TFM.Imaging`. Package references are pinned per target framework:
 
 ```xml
 <PackageReference Include="Microsoft.Extensions.Http" Version="8.0.1" Condition="'$(TargetFramework)' == 'net8.0'" />
@@ -88,7 +89,7 @@ If you find yourself copying a property between two csproj files, it belongs one
 ```
 
 A single 8.0 reference used for both would work, but it forces a net10.0 consumer to carry the older
-assemblies for no reason. Test projects multi-target too, so both builds are actually exercised
+assemblies for no reason. Test projects multi-target too, so every build is actually exercised
 rather than only compiled. The release workflow reads `TargetFrameworks` off the project and installs
 the matching runtimes, so changing this list needs no workflow edit.
 

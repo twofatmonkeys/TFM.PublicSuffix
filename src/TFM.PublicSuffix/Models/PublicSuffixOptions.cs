@@ -10,9 +10,16 @@ namespace TFM.PublicSuffix
     /// interval for up to a day, and come back for a fresh copy every day thereafter. Nothing here affects
     /// how quickly a lookup answers - the embedded list serves every request from the moment the process
     /// starts, and a refresh only ever replaces it wholesale.
+    /// <para>
+    /// A setting that cannot work, such as a zero interval, turns the refresh off and logs an error naming
+    /// it. It never stops the application.
+    /// </para>
     /// </remarks>
     public class PublicSuffixOptions
     {
+        /// <summary>The configuration section these options are bound from.</summary>
+        public const string SectionName = "TFM:PublicSuffix";
+
         /// <summary>
         /// Whether to refresh the list over the network at all.
         /// </summary>
@@ -25,6 +32,7 @@ namespace TFM.PublicSuffix
         public bool RefreshFromNetwork { get; set; } = true;
 
         /// <summary>Where the list is fetched from.</summary>
+        /// <remarks>For a host that may only reach an internal mirror. Must be an absolute http or https URL.</remarks>
         public Uri SourceUrl { get; set; } = new("https://publicsuffix.org/list/public_suffix_list.dat");
 
         /// <summary>How long to wait between refresh cycles once one has finished.</summary>
@@ -43,6 +51,7 @@ namespace TFM.PublicSuffix
         public TimeSpan InitialRetryInterval { get; set; } = TimeSpan.FromMinutes(1);
 
         /// <summary>The ceiling the doubling retry interval stops at.</summary>
+        /// <remarks>Without one, a source that recovered after a few hours would go unnoticed for many more.</remarks>
         public TimeSpan MaxRetryInterval { get; set; } = TimeSpan.FromMinutes(60);
 
         /// <summary>How long a single fetch may take before it counts as a failed attempt.</summary>
@@ -65,5 +74,31 @@ namespace TFM.PublicSuffix
         /// shipped is a truncated transfer or an intercepted response rather than a real revision.
         /// </remarks>
         public double MinimumRuleCountRatio { get; set; } = 0.8;
+
+        /// <summary>Why these options cannot drive a refresh, or null if they can.</summary>
+        internal string? Problem()
+        {
+            if (SourceUrl is not { IsAbsoluteUri: true } ||
+                (SourceUrl.Scheme != Uri.UriSchemeHttp && SourceUrl.Scheme != Uri.UriSchemeHttps))
+                return $"{nameof(SourceUrl)} is not an absolute http or https URL";
+
+            //A zero interval would call the source in a tight loop.
+            foreach (var (name, value) in new[]
+                     {
+                         (nameof(RefreshInterval), RefreshInterval),
+                         (nameof(MaxRetryWindow), MaxRetryWindow),
+                         (nameof(InitialRetryInterval), InitialRetryInterval),
+                         (nameof(MaxRetryInterval), MaxRetryInterval)
+                     })
+                if (value <= TimeSpan.Zero)
+                    return $"{name} is {value}, and must be greater than zero";
+
+            //The limits HttpClient.Timeout enforces.
+            if (RequestTimeout != Timeout.InfiniteTimeSpan &&
+                (RequestTimeout <= TimeSpan.Zero || RequestTimeout > TimeSpan.FromMilliseconds(int.MaxValue)))
+                return $"{nameof(RequestTimeout)} is {RequestTimeout}, which is out of range";
+
+            return null;
+        }
     }
 }

@@ -1,11 +1,12 @@
 using System;
+using System.Buffers;
 using System.Globalization;
-using System.Net;
+using System.Text;
 
 namespace TFM.PublicSuffix
 {
     /// <summary>
-    /// Turns a host or a rule into the labels the matcher compares, and nothing else.
+    /// Turns a host or a rule into the text the matcher compares, and nothing else.
     /// </summary>
     /// <remarks>
     /// Kept separate from the matching itself because normalisation is where the surprises live - a leading
@@ -15,99 +16,134 @@ namespace TFM.PublicSuffix
     internal static class Labels
     {
         /// <summary>
-        /// The lower cased, punycoded form of a dotted name, or null when it is not one.
+        /// What nearly every host is made of. One made of nothing else is already trimmed, lower case and
+        /// ASCII, and is not IPv6, so a single scan settles four questions at once.
         /// </summary>
-        internal static string? Normalise(string? value)
+        private static readonly SearchValues<char> _ordinary =
+            SearchValues.Create("abcdefghijklmnopqrstuvwxyz0123456789-.");
+
+        /// <summary>
+        /// Trims and lower cases a host, and drops the trailing dot of a fully qualified name. Allocates
+        /// nothing when the host is already in that form, which it nearly always is.
+        /// </summary>
+        internal static string Tidy(string host)
         {
-            if (!TrySplit(value, out _, out var match))
-                return null;
-            return string.Join('.', match);
+            var value = host.Trim().ToLowerInvariant();
+            return value.Length > 1 && value[^1] == '.' ? value[..^1] : value;
         }
 
         /// <summary>
-        /// Splits a host into the labels to return and the labels to match on.
+        /// Splits the work of reading a host into the text to answer with and the text to match on.
         /// </summary>
-        /// <param name="host">The host to split, as it arrived: any case, unicode or <c>xn--</c>.</param>
-        /// <param name="original">
-        /// The host's own labels, lower cased but otherwise untouched. Results are sliced from these so that
-        /// a unicode host yields a unicode answer and an <c>xn--</c> host yields an <c>xn--</c> one, which is
+        /// <param name="host">The host as it arrived: any case, unicode or <c>xn--</c>.</param>
+        /// <param name="name">
+        /// The host's own labels, lower cased and separated by plain dots. Results are cut from this, so a
+        /// unicode host yields a unicode answer and an <c>xn--</c> host yields an <c>xn--</c> one, which is
         /// what the Public Suffix List's own test vectors require.
         /// </param>
         /// <param name="match">
-        /// The same labels punycoded. Rules are stored this way, and it is the only form in which a unicode
-        /// host and its <c>xn--</c> spelling compare equal.
+        /// The same labels punycoded, and the same instance as <paramref name="name"/> for an ASCII host.
+        /// Rules are stored this way, because it is the only form in which a unicode host and its
+        /// <c>xn--</c> spelling compare equal.
         /// </param>
-        /// <returns>False when the input is not a domain name at all - blank, an address, or carrying an
-        /// empty label such as the leading dot in <c>.example.com</c>.</returns>
-        internal static bool TrySplit(string? host, out string[] original, out string[] match)
+        /// <returns>
+        /// False when the input is not a domain name at all: blank, an address, or carrying an empty label
+        /// such as the leading dot in <c>.example.com</c>.
+        /// </returns>
+        internal static bool TryNormalise(string? host, out string name, out string match)
         {
-            original = [];
-            match = [];
-
-            if (string.IsNullOrWhiteSpace(host))
+            name = match = string.Empty;
+            if (string.IsNullOrEmpty(host))
                 return false;
 
-            var value = host.Trim().ToLowerInvariant();
-
-            //A single trailing dot is the fully qualified spelling of the same name. Any other empty label
-            //is malformed, and is rejected below rather than silently collapsed.
-            if (value.EndsWith('.'))
-                value = value[..^1];
+            var isOrdinary = !host.AsSpan().ContainsAnyExcept(_ordinary);
+            var value = isOrdinary && host[^1] != '.' ? host : Tidy(host);
             if (value.Length == 0)
                 return false;
 
-            //An address is not a name and has no registrable part - a cookie cannot be scoped to one. The
-            //bracket and colon checks catch IPv6 in both the bare and the Host header spellings.
-            if (value.IndexOfAny([':', '[', ']']) >= 0 || IPAddress.TryParse(value, out _))
-                return false;
-
-            var labels = value.Split('.');
-            var ascii = new string[labels.Length];
-            for (var i = 0; i < labels.Length; i++)
+            var ascii = value;
+            if (!isOrdinary && !Ascii.IsValid(value))
             {
-                var converted = ToAscii(labels[i]);
-                if (converted == null)
+                //IDNA treats these three as label separators as well, and browsers follow it.
+                value = Tidy(value.Replace('\u3002', '.').Replace('\uFF0E', '.').Replace('\uFF61', '.'));
+                if (ToAscii(value) is not { } converted)
                     return false;
-                ascii[i] = converted;
+                ascii = converted;
             }
 
-            original = labels;
+            //A colon or bracket means IPv6, in either its bare or its Host header spelling.
+            if (!isOrdinary && ascii.AsSpan().IndexOfAny(':', '[', ']') >= 0)
+                return false;
+            if (HasEmptyLabel(ascii) || EndsInNumber(ascii))
+                return false;
+
+            name = value;
             match = ascii;
             return true;
         }
 
         /// <summary>
-        /// One label as punycode, or null when it is empty or will not convert.
+        /// Where the last <paramref name="count"/> labels of a name start, or -1 when it has fewer.
+        /// </summary>
+        internal static int StartOfLast(ReadOnlySpan<char> name, int count)
+        {
+            var end = name.Length;
+            while (count-- > 0)
+            {
+                if (end < 0)
+                    return -1;
+                end = name[..end].LastIndexOf('.');
+            }
+            return end + 1;
+        }
+
+        private static bool HasEmptyLabel(string value) =>
+            value[0] == '.' || value[^1] == '.' || value.Contains("..", StringComparison.Ordinal);
+
+        /// <summary>
+        /// Whether the last label is a number, which makes the host an IPv4 address or a malformed one.
         /// </summary>
         /// <remarks>
-        /// The ASCII fast path is not just an optimisation: almost every host seen in practice is already
-        /// ASCII, and <see cref="IdnMapping"/> is allocated only on the rare occasion that one is not.
+        /// The test browsers apply (https://url.spec.whatwg.org/#ends-in-a-number-checker). Asking whether
+        /// the host parses as an address is not enough: <c>256.1.1.1</c> does not, and would come back as
+        /// the domain <c>1.1</c>. No top level domain is numeric.
         /// </remarks>
-        private static string? ToAscii(string label)
+        private static bool EndsInNumber(string value)
         {
-            if (label.Length == 0)
-                return null;
+            var last = value.AsSpan(value.LastIndexOf('.') + 1);
+            if (!char.IsAsciiDigit(last[0]))
+                return false;
+            if (last.StartsWith("0x", StringComparison.Ordinal))
+                return last[2..].IndexOfAnyExcept("0123456789abcdef") < 0;
+            return !last.ContainsAnyExceptInRange('0', '9');
+        }
 
-            var ascii = true;
-            foreach (var c in label)
-                if (!char.IsAscii(c))
+        /// <summary>The name with every label punycoded, or null when one will not convert.</summary>
+        private static string? ToAscii(string value)
+        {
+            //Allocated per call rather than shared: IdnMapping makes no thread safety guarantee for its
+            //instance members, and this path is rare enough that the allocation does not matter.
+            var mapping = new IdnMapping { AllowUnassigned = true, UseStd3AsciiRules = false };
+            var labels = value.Split('.');
+            for (var i = 0; i < labels.Length; i++)
+            {
+                if (Ascii.IsValid(labels[i]))
+                    continue;
+
+                try
                 {
-                    ascii = false;
-                    break;
+                    labels[i] = mapping.GetAscii(labels[i]);
                 }
-            if (ascii)
-                return label;
+                catch (ArgumentException)
+                {
+                    return null; //not a label any registry would accept, so it can match no rule
+                }
 
-            try
-            {
-                //Allocated per call rather than shared: IdnMapping makes no thread safety guarantee for its
-                //instance members, and this path is rare enough that the allocation does not matter.
-                return new IdnMapping { AllowUnassigned = true, UseStd3AsciiRules = false }.GetAscii(label);
+                //A single label that maps to several would shift every label to the left of it.
+                if (labels[i].Contains('.'))
+                    return null;
             }
-            catch (ArgumentException)
-            {
-                return null; //not a label any registry would accept, so it can match no rule
-            }
+            return string.Join('.', labels);
         }
     }
 }

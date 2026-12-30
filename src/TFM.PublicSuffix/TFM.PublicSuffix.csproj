@@ -34,21 +34,65 @@
   </ItemGroup>
 
   <!-- Refreshes the committed baseline. Opt in, so an ordinary build never touches the network:
-       dotnet build /p:RefreshPublicSuffixList=true -->
-  <Target Name="RefreshPublicSuffixList" BeforeTargets="BeforeBuild"
-          Condition="'$(RefreshPublicSuffixList)' == 'true'">
+       dotnet build src/TFM.PublicSuffix -p:RefreshPublicSuffixList=true
+       It runs once, in the outer build, before the build for each target framework starts. Hooked to
+       BeforeBuild it ran once per framework, all writing the same file at the same time. That also
+       means it does nothing in a build narrowed to one framework with -f. -->
+  <Target Name="RefreshPublicSuffixList" BeforeTargets="DispatchToInnerBuilds"
+          Condition="'$(RefreshPublicSuffixList)' == 'true' and '$(TargetFramework)' == ''">
     <DownloadFile SourceUrl="https://publicsuffix.org/list/public_suffix_list.dat"
                   DestinationFolder="$(MSBuildProjectDirectory)\Data"
                   DestinationFileName="public_suffix_list.dat"
                   SkipUnchangedFiles="false"
                   Retries="3" RetryDelayMilliseconds="2000" />
-    <Message Importance="high" Text="Baseline list refreshed. Review the diff and commit it." />
+    <StampReadme ListPath="$(MSBuildProjectDirectory)\Data\public_suffix_list.dat"
+                 ReadmePath="$(MSBuildThisFileDirectory)..\..\README.md" />
+    <Message Importance="high" Text="Baseline list and README refreshed. Review the diff and commit it." />
   </Target>
+
+  <!-- Writes the date and commit of the embedded list into the README, from the list's own header. -->
+  <UsingTask TaskName="StampReadme" TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <ListPath ParameterType="System.String" Required="true" />
+      <ReadmePath ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System.Globalization" />
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.Text.RegularExpressions" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var list = File.ReadAllText(ListPath);
+        var version = Regex.Match(list, @"^// VERSION: (\d{4}-\d\d-\d\d)_", RegexOptions.Multiline);
+        var commit = Regex.Match(list, @"^// COMMIT: ([0-9a-f]{40})\b", RegexOptions.Multiline);
+        if (!version.Success || !commit.Success)
+        {
+            Log.LogError("The downloaded list has no VERSION and COMMIT header, so it is not a list to embed.");
+            return false;
+        }
+
+        var hash = commit.Groups[1].Value;
+        var date = DateTime.ParseExact(version.Groups[1].Value, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var line = "Embedded Public Suffix List: last updated " +
+            date.ToString("d MMMM yyyy", CultureInfo.InvariantCulture) + ", commit [`" + hash.Substring(0, 7) +
+            "`](https://github.com/publicsuffix/list/commit/" + hash + ")";
+
+        var readme = File.ReadAllText(ReadmePath);
+        var marker = new Regex(@"^Embedded Public Suffix List: [^\r\n]*", RegexOptions.Multiline);
+        if (marker.Matches(readme).Count != 1)
+        {
+            Log.LogError("README.md must have exactly one line starting 'Embedded Public Suffix List: '.");
+            return false;
+        }
+        File.WriteAllText(ReadmePath, marker.Replace(readme, line));
+      ]]></Code>
+    </Task>
+  </UsingTask>
 
   <!-- A missing baseline would otherwise surface as every host resolving to itself at runtime. -->
   <Target Name="EnsurePublicSuffixList" BeforeTargets="BeforeBuild">
     <Error Condition="!Exists('$(MSBuildProjectDirectory)\Data\public_suffix_list.dat')"
-           Text="Data\public_suffix_list.dat is missing. Restore it from git, or run dotnet build /p:RefreshPublicSuffixList=true to fetch a fresh copy." />
+           Text="Data\public_suffix_list.dat is missing. Restore it from git, or run dotnet build src/TFM.PublicSuffix -p:RefreshPublicSuffixList=true to fetch a fresh copy." />
   </Target>
 
 </Project>

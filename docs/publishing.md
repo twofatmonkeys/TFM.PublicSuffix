@@ -58,6 +58,23 @@ prints both values and the feeds the run will actually push to.
 Leave it `false` unless consumers outside the Forgejo feed really need early builds. Every push to
 `alpha` or `beta` would add another public, permanent version.
 
+## The weekly list update
+
+`.forgejo/workflows/update-list.yml` runs early every Monday, Sydney time, or on demand from the
+Actions page. It downloads the Public Suffix List and, if any rule changed, builds, runs the tests on
+the new list and pushes it to `master`. That push releases a new version like any other, so with
+`PublishToNuGetOrg` set to `true` a changed list reaches nuget.org without a review.
+
+It refuses a list that is missing a section marker or has lost more than 5% of its rules. A failure
+opens an issue labelled `list-update`, or comments on the one already open.
+
+It needs a `LIST_UPDATE_TOKEN` secret: a Forgejo access token with `write:repository`, whose owner may
+push to `master`. The job's automatic token cannot be used, because Forgejo starts no workflow for a
+push made with it, and the list would be committed but never released.
+
+If the list is pushed but the release then fails, fix the cause and run "Tag Version & Release" by hand
+from `master`. The next weekly run would see an unchanged list and do nothing.
+
 ## Restoring our packages
 
 `nuget.config` declares both feeds and reads the Forgejo credential from environment variables,

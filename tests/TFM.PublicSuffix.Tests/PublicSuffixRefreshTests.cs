@@ -1,5 +1,6 @@
 using System.Net;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using TFM.PublicSuffix;
 
 namespace TFM.PublicSuffix.Tests
@@ -66,6 +67,19 @@ namespace TFM.PublicSuffix.Tests
 
             Assert.False(handler.Requests[0].Headers.Contains("If-None-Match"));
             Assert.Equal("\"abc123\"", handler.Requests[1].Headers.GetValues("If-None-Match").Single());
+        }
+
+        [Fact]
+        public async Task AWeakEtagIsSentBackWhole()
+        {
+            var handler = StubHttpMessageHandler.Returning(HttpStatusCode.OK,
+                RefreshTestHelpers.PlausibleList(50), etag: "W/\"abc123\"");
+            var service = Service(handler);
+
+            await service.TryRefreshAsync(_options, 1, TimeSpan.Zero, CancellationToken.None);
+            await service.TryRefreshAsync(_options, 2, TimeSpan.Zero, CancellationToken.None);
+
+            Assert.Equal("W/\"abc123\"", handler.Requests[1].Headers.GetValues("If-None-Match").Single());
         }
 
         #endregion
@@ -155,6 +169,104 @@ namespace TFM.PublicSuffix.Tests
 
         #endregion
 
+        #region A fault never reaches the host
+
+        /// <summary>Runs the service until it finishes by itself, as it does when it gives up for good.</summary>
+        private async Task RunToEnd(IOptions<PublicSuffixOptions> options, HttpMessageHandler handler)
+        {
+            var service = new PublicSuffixRefreshService(new StubHttpClientFactory(handler), options, _log);
+            await service.StartAsync(CancellationToken.None);
+
+            //An exception here is one the host would have seen, and stopped the application over.
+            await service.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+
+        public static TheoryData<string, Action<PublicSuffixOptions>> UnusableOptions() => new()
+        {
+            { "SourceUrl", x => x.SourceUrl = null! },
+            { "SourceUrl", x => x.SourceUrl = new Uri("/list.dat", UriKind.Relative) },
+            { "SourceUrl", x => x.SourceUrl = new Uri("ftp://example.com/list.dat") },
+            { "RefreshInterval", x => x.RefreshInterval = TimeSpan.Zero },
+            { "RefreshInterval", x => x.RefreshInterval = TimeSpan.FromHours(-1) },
+            { "MaxRetryWindow", x => x.MaxRetryWindow = TimeSpan.Zero },
+            { "InitialRetryInterval", x => x.InitialRetryInterval = TimeSpan.Zero },
+            { "InitialRetryInterval", x => x.InitialRetryInterval = TimeSpan.FromMinutes(-1) },
+            { "MaxRetryInterval", x => x.MaxRetryInterval = TimeSpan.Zero },
+            { "RequestTimeout", x => x.RequestTimeout = TimeSpan.Zero },
+            { "RequestTimeout", x => x.RequestTimeout = TimeSpan.MaxValue }
+        };
+
+        [Theory]
+        [MemberData(nameof(UnusableOptions))]
+        public async Task AnUnusableOptionTurnsTheRefreshOffAndIsNamed(string name, Action<PublicSuffixOptions> spoil)
+        {
+            spoil(_options);
+            var handler = StubHttpMessageHandler.Returning(HttpStatusCode.InternalServerError);
+
+            await RunToEnd(new OptionsWrapper<PublicSuffixOptions>(_options), handler);
+
+            Assert.Contains(name, Assert.Single(_log.At(LogLevel.Error)).Message);
+            Assert.Empty(handler.Requests);
+            Assert.Equal("example.com", PublicSuffixList.GetCookieDomain("www.example.com"));
+        }
+
+        [Fact]
+        public async Task OptionsThatWillNotBindTurnTheRefreshOff()
+        {
+            await RunToEnd(new ThrowingOptions(), StubHttpMessageHandler.Returning(HttpStatusCode.OK));
+
+            Assert.IsType<InvalidOperationException>(Assert.Single(_log.At(LogLevel.Error)).Exception);
+        }
+
+        private sealed class ThrowingOptions : IOptions<PublicSuffixOptions>
+        {
+            public PublicSuffixOptions Value => throw new InvalidOperationException("Failed to convert 'soon'.");
+        }
+
+        [Fact]
+        public async Task AnUnexpectedExceptionIsAFailedAttempt()
+        {
+            Assert.False(await Attempt(StubHttpMessageHandler.Throwing(new InvalidOperationException("odd"))));
+            Assert.Contains(_log.At(LogLevel.Warning), x => x.Exception is InvalidOperationException);
+        }
+
+        [Fact]
+        public async Task AnIntervalLongerThanATimerAcceptsIsWaitedOut()
+        {
+            //Task.Delay throws above about 49 days, which used to stop the host after the first success.
+            _options.RefreshInterval = TimeSpan.FromDays(365);
+            var service = Service(StubHttpMessageHandler.Returning(HttpStatusCode.OK, RefreshTestHelpers.PlausibleList(50)));
+
+            await service.StartAsync(CancellationToken.None);
+            for (var i = 0; i < 500 && PublicSuffixList.ListInfo.Source != PublicSuffixListSource.Network; i++)
+                await Task.Delay(10);
+            await Task.Delay(100);
+
+            Assert.False(service.ExecuteTask!.IsCompleted);
+            Assert.Empty(_log.At(LogLevel.Error));
+            await service.StopAsync(CancellationToken.None);
+        }
+
+        [Fact]
+        public async Task ACycleThatNeverSucceedsRetriesAndThenSaysItGaveUp()
+        {
+            _options.InitialRetryInterval = _options.MaxRetryInterval = TimeSpan.FromMilliseconds(20);
+            _options.MaxRetryWindow = TimeSpan.FromMilliseconds(500);
+            _options.RefreshInterval = TimeSpan.FromHours(1);
+            var handler = StubHttpMessageHandler.Returning(HttpStatusCode.InternalServerError);
+            var service = Service(handler);
+
+            await service.StartAsync(CancellationToken.None);
+            for (var i = 0; i < 500 && !_log.At(LogLevel.Error).Any(); i++)
+                await Task.Delay(10);
+            await service.StopAsync(CancellationToken.None);
+
+            Assert.Contains("Gave up", Assert.Single(_log.At(LogLevel.Error)).Message);
+            Assert.InRange(handler.Requests.Count, 2, 26);
+        }
+
+        #endregion
+
         #region Logging
 
         [Fact]
@@ -188,10 +300,8 @@ namespace TFM.PublicSuffix.Tests
             //Otherwise a host that never sees an outbound request has no way to tell whether the refresh is
             //off or simply broken.
             _options.RefreshFromNetwork = false;
-            var service = Service(StubHttpMessageHandler.Returning(HttpStatusCode.OK));
-
-            await service.StartAsync(CancellationToken.None);
-            await service.StopAsync(CancellationToken.None);
+            await RunToEnd(new OptionsWrapper<PublicSuffixOptions>(_options),
+                StubHttpMessageHandler.Returning(HttpStatusCode.OK));
 
             Assert.Contains(_log.At(LogLevel.Information), x => x.Message.Contains("disabled"));
         }
@@ -232,6 +342,15 @@ namespace TFM.PublicSuffix.Tests
             }
 
             Assert.Equal([1, 2, 4, 8, 16, 32, 60], ladder);
+        }
+
+        [Fact]
+        public void TheRetryIntervalNeverOverflows()
+        {
+            var options = new PublicSuffixOptions { MaxRetryInterval = TimeSpan.MaxValue };
+
+            Assert.Equal(TimeSpan.MaxValue, PublicSuffixRefreshService.NextRetryInterval(
+                TimeSpan.FromDays(9_000_000), options));
         }
 
         #endregion

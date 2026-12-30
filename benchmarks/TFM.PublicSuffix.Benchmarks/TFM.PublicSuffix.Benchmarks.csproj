@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Deliberately not in TFM.PublicSuffix.slnx, so CI neither restores BenchmarkDotNet nor can be
+       failed by an advisory against it. See docs\benchmarks.md. -->
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\TFM.PublicSuffix\TFM.PublicSuffix.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="BenchmarkDotNet" Version="0.15.8" />
+  </ItemGroup>
+
+</Project>

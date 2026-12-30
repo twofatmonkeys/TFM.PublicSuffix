@@ -1,0 +1,199 @@
+name: Update Public Suffix List
+
+# =================================================================================================
+# Once a week, brings the embedded Public Suffix List up to date and releases a package carrying it.
+# Belongs to this repo only, unlike build.yml and tag-and-release.yml, which are the same everywhere.
+#
+# It commits the new list to master, and that push starts tag-and-release.yml, which versions,
+# packs and publishes as for any other commit. So a changed list reaches nuget.org with nobody
+# reviewing it. What stands in the way of a bad one is the "Check and compare" step and the tests.
+#
+# Secret, set on the repository or the organisation in Forgejo:
+#
+#   LIST_UPDATE_TOKEN   required. A Forgejo access token with write:repository, whose owner may push
+#                       to master. The job's automatic token will not do: Forgejo starts no workflow
+#                       for a push made with it, so the list would be committed and never released.
+#
+# A failure opens an issue labelled list-update, or comments on the one already open.
+# =================================================================================================
+
+on:
+  schedule:
+    # 18:23 UTC on Sunday, early Monday in Sydney. Off the hour, when scheduled runs queue the least.
+    - cron: '23 18 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+  issues: write    # report a failure
+
+concurrency:
+  group: update-list
+  cancel-in-progress: false
+
+jobs:
+  update:
+    name: Update the embedded list
+    runs-on: dotnet
+    env:
+      # nuget.config resolves the Forgejo feed credential from these two variables. See the same
+      # block in tag-and-release.yml.
+      FORGEJO_USER: ${{ github.repository_owner }}
+      FORGEJO_TOKEN: ${{ secrets.PACKAGES_TOKEN || secrets.GITHUB_TOKEN }}
+      LIST: src/TFM.PublicSuffix/Data/public_suffix_list.dat
+
+    steps:
+      # First, so a run that could never finish fails in seconds.
+      - name: Check the branch and the token
+        env:
+          LIST_UPDATE_TOKEN: ${{ secrets.LIST_UPDATE_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_REF}" != "refs/heads/master" ]; then
+            echo "::error::The list is updated on master only (got '${GITHUB_REF}')."
+            exit 1
+          fi
+          if [ -z "${LIST_UPDATE_TOKEN}" ]; then
+            echo "::error::The LIST_UPDATE_TOKEN secret is not set. Add a Forgejo access token with write:repository, whose owner may push to master."
+            exit 1
+          fi
+
+      # No credential is left in the checkout: nothing before the push needs one.
+      - name: Checkout
+        uses: https://github.com/actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # The target on its own, with no build. It also rewrites the date and commit in the README.
+      - name: Download the list
+        run: dotnet msbuild src/TFM.PublicSuffix -t:RefreshPublicSuffixList -p:RefreshPublicSuffixList=true
+
+      # The header changes with every publication, so only the rules decide whether there is anything
+      # to release.
+      - name: Check and compare
+        id: compare
+        run: |
+          set -euo pipefail
+
+          for marker in "BEGIN ICANN" "END ICANN" "BEGIN PRIVATE" "END PRIVATE"; do
+            if ! grep -qF "===${marker} DOMAINS===" "${LIST}"; then
+              echo "::error::The downloaded list has no '${marker} DOMAINS' marker, so it is incomplete."
+              exit 1
+            fi
+          done
+
+          rules() { tr -d '\r' | awk 'NF && $1 !~ /^\/\// { print $1 }' | LC_ALL=C sort -u; }
+          WORK=$(mktemp -d)
+          git show "HEAD:${LIST}" | rules > "${WORK}/old"
+          rules < "${LIST}" > "${WORK}/new"
+
+          OLD=$(wc -l < "${WORK}/old")
+          NEW=$(wc -l < "${WORK}/new")
+          ADDED=$(LC_ALL=C comm -13 "${WORK}/old" "${WORK}/new" | wc -l)
+          REMOVED=$(LC_ALL=C comm -23 "${WORK}/old" "${WORK}/new" | wc -l)
+          echo "Rules: ${OLD} before, ${NEW} now, ${ADDED} added, ${REMOVED} removed."
+          LC_ALL=C diff "${WORK}/old" "${WORK}/new" | grep '^[<>]' || true
+
+          if [ $(( NEW * 100 )) -lt $(( OLD * 95 )) ]; then
+            echo "::error::The list lost more than 5% of its rules (${OLD} to ${NEW}). Check it by hand before embedding it."
+            exit 1
+          fi
+
+          if [ "${ADDED}" -eq 0 ] && [ "${REMOVED}" -eq 0 ]; then
+            echo "No rule has changed, so there is nothing to release."
+            CHANGED=false
+          else
+            CHANGED=true
+          fi
+          {
+            echo "changed=${CHANGED}"
+            echo "added=$(( ADDED ))"
+            echo "removed=$(( REMOVED ))"
+          } >> "$GITHUB_OUTPUT"
+
+      # The same build and tests as the release, run here so that a list that breaks them never
+      # reaches master.
+      - name: Build
+        if: steps.compare.outputs.changed == 'true'
+        run: dotnet build --configuration Release -p:ContinuousIntegrationBuild=true
+
+      - name: Test
+        if: steps.compare.outputs.changed == 'true'
+        run: dotnet test --configuration Release --no-build -p:ContinuousIntegrationBuild=true
+
+      # Never forced. If master has moved since the checkout the push is refused and the run fails;
+      # run it again. The token goes to git through the environment, so it is in no command line and
+      # no file.
+      - name: Commit and push
+        if: steps.compare.outputs.changed == 'true'
+        env:
+          LIST_UPDATE_TOKEN: ${{ secrets.LIST_UPDATE_TOKEN }}
+          ADDED: ${{ steps.compare.outputs.added }}
+          REMOVED: ${{ steps.compare.outputs.removed }}
+        run: |
+          set -euo pipefail
+
+          VERSION=$(tr -d '\r' < "${LIST}" | sed -n 's|^// VERSION: \([0-9-]*\)_.*|\1|p' | head -1)
+          COMMIT=$(tr -d '\r' < "${LIST}" | sed -n 's|^// COMMIT: \([0-9a-f]*\).*|\1|p' | head -1)
+
+          git config user.name "TFM list updater"
+          git config user.email "list-updater@noreply.git.twofatmonkeys.com"
+          git commit --quiet \
+            -m "Update the embedded public suffix list to ${VERSION} (${ADDED} rules added, ${REMOVED} removed)" \
+            -m "From https://github.com/publicsuffix/list/commit/${COMMIT}, by the weekly update workflow." \
+            -- "${LIST}" README.md
+
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=http.extraHeader
+          export GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'list-updater:%s' "${LIST_UPDATE_TOKEN}" | base64 -w0)"
+          git push origin HEAD:refs/heads/master
+          echo "Pushed. tag-and-release.yml builds and publishes the package."
+
+      # Without this a list that stopped updating would show nowhere but the Actions page. node does
+      # the JSON, because every Forgejo runner image already has it for the JavaScript actions.
+      - name: Report the failure
+        if: failure()
+        env:
+          API_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          API: ${{ github.server_url }}/api/v1/repos/${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cat > "${RUNNER_TEMP}/report.js" <<'JS'
+          const { API, API_TOKEN, GITHUB_SERVER_URL, GITHUB_REPOSITORY, GITHUB_RUN_NUMBER } = process.env;
+          const LABEL = "list-update";
+
+          async function api(method, path, body) {
+            const response = await fetch(API + path, {
+              method,
+              headers: { Authorization: `token ${API_TOKEN}`, "Content-Type": "application/json" },
+              body: body && JSON.stringify(body),
+              signal: AbortSignal.timeout(30000),
+            });
+            if (!response.ok) throw new Error(`${method} ${path}: ${response.status} ${await response.text()}`);
+            return response.json();
+          }
+
+          (async () => {
+            const body = "The weekly update of the embedded public suffix list failed, so the package still " +
+              "carries the previous list.\n\n" +
+              `Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_NUMBER}`;
+
+            const [open] = await api("GET", `/issues?state=open&type=issues&labels=${LABEL}&limit=1`);
+            if (open) {
+              await api("POST", `/issues/${open.number}/comments`, { body });
+              console.log(`Commented on issue #${open.number}.`);
+              return;
+            }
+
+            const labels = await api("GET", "/labels?limit=100");
+            const label = labels.find(x => x.name === LABEL) ?? await api("POST", "/labels", {
+              name: LABEL, color: "#b60205", description: "The weekly public suffix list update failed",
+            });
+            const issue = await api("POST", "/issues", {
+              title: "The embedded public suffix list could not be updated", body, labels: [label.id],
+            });
+            console.log(`Opened issue #${issue.number}.`);
+          })().catch(error => { console.error(error); process.exit(1); });
+          JS
+          node "${RUNNER_TEMP}/report.js"

@@ -20,5 +20,15 @@ namespace TFM.PublicSuffix
     /// </remarks>
     /// <param name="Source">Embedded or downloaded.</param>
     /// <param name="RuleCount">Rules held, of every kind.</param>
-    public readonly record struct PublicSuffixListInfo(PublicSuffixListSource Source, int RuleCount);
+    public readonly record struct PublicSuffixListInfo(PublicSuffixListSource Source, int RuleCount)
+    {
+        /// <summary>
+        /// When this copy of the list was published, or null if it does not say.
+        /// </summary>
+        /// <remarks>
+        /// The measure of how stale the answers are, which <see cref="Source"/> is not: a list downloaded at
+        /// start by a process that has run for a year is older than the one in a fresh release.
+        /// </remarks>
+        public DateTimeOffset? Published { get; init; }
+    }
 }

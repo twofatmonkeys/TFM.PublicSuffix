@@ -7,7 +7,7 @@ namespace TFM.PublicSuffix
 {
     /// <summary>
     /// Answers the one question the tracking packages ask of the Public Suffix List: given a request host,
-    /// what is the narrowest domain a cookie can be scoped to?
+    /// what is the widest domain a cookie can be scoped to?
     /// </summary>
     /// <remarks>
     /// Static rather than an injected service, because that is how every caller already uses it and the
@@ -15,8 +15,8 @@ namespace TFM.PublicSuffix
     /// state. <see cref="PublicSuffixRefreshService"/> swaps a newer list in through <see cref="Replace"/>;
     /// everything else here is a pure function of the host.
     /// <para>
-    /// There is no per host cache. A lookup is a handful of string joins and hash probes, which is cheaper
-    /// than the concurrent dictionary that would have to guard a cache - and a cache keyed on the
+    /// There is no per host cache. A lookup is one pass over the host and a few hash probes, so there is
+    /// little for a cache to save - and a cache keyed on the
     /// <c>Host</c> header grows without bound, because that header is attacker controlled until a host
     /// configures <c>AllowedHosts</c>.
     /// </para>
@@ -43,8 +43,11 @@ namespace TFM.PublicSuffix
             {
                 var refreshed = Volatile.Read(ref _refreshed);
                 return refreshed != null
-                    ? new PublicSuffixListInfo(PublicSuffixListSource.Network, refreshed.Count)
-                    : new PublicSuffixListInfo(PublicSuffixListSource.Embedded, _baseline.Value.Count);
+                    ? Describe(PublicSuffixListSource.Network, refreshed)
+                    : Describe(PublicSuffixListSource.Embedded, _baseline.Value);
+
+                static PublicSuffixListInfo Describe(PublicSuffixListSource source, PublicSuffixRules rules) =>
+                    new(source, rules.Count) { Published = rules.Published };
             }
         }
 
@@ -57,15 +60,14 @@ namespace TFM.PublicSuffix
         /// </returns>
         public static string? GetPublicSuffix(string? host)
         {
-            if (!Labels.TrySplit(host, out var original, out var match))
+            if (!Labels.TryNormalise(host, out var name, out var match))
                 return null;
 
-            var suffixLabels = SuffixLabelCount(Current, match);
-            return string.Join('.', original, original.Length - suffixLabels, suffixLabels);
+            return name[Labels.StartOfLast(name, Current.SuffixLabelCount(match))..];
         }
 
         /// <summary>
-        /// The public suffix plus one label - the narrowest domain a cookie can be scoped to.
+        /// The public suffix plus one label - the widest domain a cookie can be scoped to.
         /// </summary>
         /// <returns>
         /// Null when the host has no registrable part: an address, a bare TLD, a public suffix in its own
@@ -73,14 +75,12 @@ namespace TFM.PublicSuffix
         /// </returns>
         public static string? GetRegistrableDomain(string? host)
         {
-            if (!Labels.TrySplit(host, out var original, out var match))
+            if (!Labels.TryNormalise(host, out var name, out var match))
                 return null;
 
-            var suffixLabels = SuffixLabelCount(Current, match);
-            if (original.Length <= suffixLabels)
-                return null; //the host is the suffix, so there is no label left to register
-
-            return string.Join('.', original, original.Length - suffixLabels - 1, suffixLabels + 1);
+            //No start means the host is the suffix, so there is no label left to register.
+            var start = Labels.StartOfLast(name, Current.SuffixLabelCount(match) + 1);
+            return start < 0 ? null : name[start..];
         }
 
         /// <summary>
@@ -89,55 +89,30 @@ namespace TFM.PublicSuffix
         /// <remarks>
         /// The contract a cookie domain actually needs, and the one the provider packages each used to
         /// implement for themselves: <c>www.example.com</c> becomes <c>example.com</c> so the cookie is
-        /// shared across subdomains, while <c>localhost</c> and a bare address are handed back untouched
-        /// because there is nothing narrower to scope to.
-        /// </remarks>
-        public static string GetCookieDomain(string? host) =>
-            GetRegistrableDomain(host) ?? host?.Trim().ToLowerInvariant() ?? string.Empty;
-
-        /// <summary>Whether the host is itself a public suffix, such as <c>com</c> or <c>co.uk</c>.</summary>
-        public static bool IsPublicSuffix(string? host)
-        {
-            if (!Labels.TrySplit(host, out var original, out var match))
-                return false;
-
-            return SuffixLabelCount(Current, match) == original.Length;
-        }
-
-        /// <summary>
-        /// How many of the host's rightmost labels the prevailing rule covers.
-        /// </summary>
-        /// <remarks>
-        /// The algorithm published at https://publicsuffix.org/list/, with one shortcut: candidates are
-        /// tried longest first, so the first rule to match is already the one with the most labels and no
-        /// separate "prevailing rule" comparison is needed. An exception rule is tested before a normal one
-        /// at each length, because the specification has it win outright.
+        /// shared across subdomains, while <c>localhost</c> and a bare address are handed back as they
+        /// are because there is nothing wider to scope to.
         /// <para>
-        /// A host matching nothing falls to the implicit <c>*</c> rule, which is one label - so an unlisted
-        /// TLD behaves like a listed one rather than swallowing the whole name.
+        /// Pass the host without a port: <c>Request.Host.Host</c>, not <c>Request.Host.Value</c>. A host with
+        /// a port is not a name, so it would be handed back port and all.
         /// </para>
         /// </remarks>
-        private static int SuffixLabelCount(PublicSuffixRules rules, string[] match)
+        public static string GetCookieDomain(string? host)
         {
-            for (var i = 0; i < match.Length; i++)
-            {
-                var candidate = string.Join('.', match, i, match.Length - i);
+            if (!Labels.TryNormalise(host, out var name, out var match))
+                return host == null ? string.Empty : Labels.Tidy(host);
 
-                //"!www.ck" says www.ck is registrable after all, so the suffix is what remains to its right.
-                if (rules.IsException(candidate))
-                    return match.Length - i - 1;
-
-                if (rules.IsRule(candidate))
-                    return match.Length - i;
-
-                //"*.ck" is held as "ck": any single label above it is a suffix in its own right.
-                if (i + 1 < match.Length &&
-                    rules.IsWildcardParent(string.Join('.', match, i + 1, match.Length - i - 1)))
-                    return match.Length - i;
-            }
-
-            return 1;
+            var start = Labels.StartOfLast(name, Current.SuffixLabelCount(match) + 1);
+            return start < 0 ? name : name[start..];
         }
+
+        /// <summary>Whether the host is itself a public suffix, such as <c>com</c> or <c>co.uk</c>.</summary>
+        /// <remarks>
+        /// True for any single label that is a name, listed or not, <c>localhost</c> included: the list's own
+        /// default rule makes an unknown top level domain a suffix.
+        /// </remarks>
+        public static bool IsPublicSuffix(string? host) =>
+            Labels.TryNormalise(host, out var name, out var match) &&
+            Labels.StartOfLast(name, Current.SuffixLabelCount(match)) == 0;
 
         /// <summary>Swaps in a freshly downloaded list. One reference assignment, so no reader can tear.</summary>
         internal static void Replace(PublicSuffixRules rules) => Volatile.Write(ref _refreshed, rules);

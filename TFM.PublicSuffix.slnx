@@ -5,6 +5,7 @@
     <File Path=".gitignore" />
     <File Path=".forgejo/workflows/build.yml" />
     <File Path=".forgejo/workflows/tag-and-release.yml" />
+    <File Path=".forgejo/workflows/update-list.yml" />
     <File Path="AGENTS.md" />
     <File Path="CLAUDE.md" />
     <File Path="Directory.Build.props" />
@@ -16,6 +17,7 @@
     <File Path="tests/Directory.Build.props" />
   </Folder>
   <Folder Name="/docs/">
+    <File Path="docs/benchmarks.md" />
     <File Path="docs/conventions.md" />
     <File Path="docs/publishing.md" />
     <File Path="docs/versioning.md" />

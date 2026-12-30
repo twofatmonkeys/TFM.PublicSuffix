@@ -137,6 +137,9 @@ The cost is that a local build does not know the version it would be released as
 `VersionPrefix` falls back to `<VersionMajor>.0.0.0`, so a dev build is visibly a dev build and can
 never be mistaken for a released one.
 
+The weekly list update in `update-list.yml` does commit to `master`, but it commits content, not a
+version: the new list and the README line that describes it. That commit is what gets released.
+
 ## Concurrency
 
 The revision counter reads the tag list and writes a new tag, which is a race if two runs overlap.

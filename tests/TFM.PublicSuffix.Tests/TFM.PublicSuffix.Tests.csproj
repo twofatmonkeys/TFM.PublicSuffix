@@ -13,6 +13,8 @@
          them cannot silently find no cases and report a pass. -->
     <None Remove="tests.txt" />
     <EmbeddedResource Include="tests.txt" LogicalName="TFM.PublicSuffix.Tests.tests.txt" />
+    <!-- So a test can hold the README to the list it says is embedded. -->
+    <EmbeddedResource Include="..\..\README.md" LogicalName="TFM.PublicSuffix.Tests.README.md" />
   </ItemGroup>
 
 </Project>
