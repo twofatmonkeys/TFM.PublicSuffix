@@ -10,8 +10,7 @@ Embedded Public Suffix List: last updated 23 December 2026, commit [`fb7b2f6`](h
 dotnet add package TFM.PublicSuffix
 ```
 
-Published to [nuget.org](https://www.nuget.org/packages/TFM.PublicSuffix) and to the private Forgejo
-package registry at `git.twofatmonkeys.com` under `twofatmonkeys`.
+Published to [nuget.org](https://www.nuget.org/packages/TFM.PublicSuffix).
 
 ## Requirements
 

@@ -71,7 +71,7 @@ dotnet build --configuration Release -p:ContinuousIntegrationBuild=true
 
 ## Hosting
 
-The repo lives on Forgejo (`git.twofatmonkeys.com`), where CI runs and releases are cut. Releases
+The repo lives on our Forgejo instance, where CI runs and releases are cut. Releases
 publish to the private TwoFatMonkeys Forgejo feed and, because `PublishToNuGetOrg` is `true`, to
 nuget.org with the organisation's `NUGET_ORG_API_KEY` secret. Forgejo requires sign-in for
 everything, so Forgejo push-mirrors every branch and tag to the public
